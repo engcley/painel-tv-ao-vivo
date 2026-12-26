@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Painel de TV ao vivo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: light; --bg: #f8f9fb; --ink: #242424; --mute: #5b6774; --line: #cfd6de; --blue: #2563eb; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+main { padding: 10px 14px 8px; }
+#tela { overflow-x: auto; }
+canvas { display: block; }
+#barra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 13px; color: var(--mute); }
+#barra p { margin: 0 0 0 auto; }
+button { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+button[aria-pressed="true"] { background: #dde6ef; font-weight: 600; }
+button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#aviso, #ampliar { display: none; }
+@media (max-width: 899px) {
+  main { padding: 10px 10px 16px; }
+  #aviso { display: block; margin: 10px 0; padding: 10px 14px; background: #eef3f8; border-left: 4px solid var(--blue); }
+  #aviso b { display: block; color: var(--blue); font-size: 13px; }
+  #aviso strong { display: block; margin: 2px 0; }
+  #aviso p { margin: 0; }
+  #ampliar { display: inline-block; }
+  button { min-height: 44px; min-width: 52px; font-size: 15px; }
+  #barra p { margin: 4px 0 0; flex-basis: 100%; }
+}
+</style>
+</head>
+<body>
+<main>
+  <div id="tela"><canvas id="cv" role="img" aria-label="Animação dos caminhões passando pelo gate in, carregamento, descarregamento e gate out"></canvas></div>
+  <section id="aviso" aria-live="off"><b id="av0"></b><strong id="av1"></strong><p id="av2"></p></section>
+  <div id="barra">
+    <span>Velocidade</span>
+    <button id="v1" data-v="1" aria-pressed="true">Ao vivo</button>
+    <button id="v10" data-v="10" aria-pressed="false">10x</button>
+    <button id="v30" data-v="30" aria-pressed="false">30x</button>
+    <button id="v60" data-v="60" aria-pressed="false">60x</button>
+    <button id="ampliar" aria-pressed="false">Ampliar a tela</button>
+    <p>Simulação com dados inventados, no horário de Brasília. Avisos escritos antes, com os dados do dia.</p>
+  </div>
+</main>
+<script>
+const CAMINHOES = [
+["XUF0E88",2,0,0,1410,1,30.3,382,418,737,947,1098,1883,2200],
+["DWE9B64",1,1,0,1410,1,31.8,1476,1512,1822,2032,2172,3075,3386],
+["AWS6J64",0,2,1,0,1,30.2,2629,2665,2988,3198,3358,4168,4439],
+["TCV3A94",1,0,1,30,1,53.2,3661,3697,4024,4234,4397,6557,6851],
+["XVY6B47",0,1,2,60,0,29.7,4649,4685,4991,5201,5336,6081,6432],
+["MHH6H26",1,2,2,60,1,31.0,5742,5778,6076,6286,6409,7260,7604],
+["AWF9A19",2,0,0,60,1,28.2,6776,6812,7100,7310,7423,8104,8468],
+["ZLX2F73",1,1,0,90,1,31.1,7809,7845,8136,8346,8463,9287,9674],
+["PPH9A44",0,2,1,120,1,32.0,9126,9162,9410,9620,9678,10541,11046],
+["CYF6D87",1,0,1,120,1,34.4,10249,10285,10531,10741,10794,11831,12315],
+["REA1J37",2,1,2,150,1,36.1,11494,11530,11844,12054,12186,13170,13657],
+["VPS0J49",1,2,2,150,1,40.8,12557,12593,12905,13115,13243,14497,15006],
+["MXP1B47",2,0,0,180,1,35.2,13567,13603,13924,14134,14243,15207,15677],
+["MGG7B97",2,0,0,210,1,83.1,14819,16945,17905,18092,18464,19314,19802],
+["NPC3F19",2,0,2,210,1,83.1,15179,17926,18588,18814,19010,19980,20162],
+["FMX2J97",2,1,1,240,0,83.1,15539,17387,18347,18606,18606,20107,20522],
+["FCJ7F50",0,0,0,210,1,83.1,15899,18609,18992,19214,19494,20240,20882],
+["VKX7E25",1,2,0,210,1,66.6,16108,16844,17804,18047,18760,19787,20102],
+["YLT9J32",1,1,1,240,1,70.6,16229,18368,18715,18909,19247,20051,20462],
+["VLJ8E76",1,1,0,270,0,83.1,16259,18736,18976,19170,19967,20948,21242],
+["WGY5E38",1,2,2,270,0,70.6,16589,17825,18272,18477,19757,20510,20822],
+["JXS3H73",1,2,1,270,0,83.1,16619,18293,19253,19436,20231,21434,21602],
+["CUJ3C17",1,2,2,240,1,83.1,16979,19261,19873,20109,20791,21779,21962],
+["KJM5D62",2,0,2,270,0,66.6,17188,19013,19253,19507,20028,20799,21182],
+["AAC3F69",1,2,0,270,0,83.1,17339,19880,20120,20389,21128,22068,22322],
+["BRJ5F28",0,1,1,300,0,66.6,17548,18983,19223,19449,20155,20977,21542],
+["XWK0F64",2,0,0,240,1,83.1,17699,19274,19803,20021,20420,21965,22682],
+["GVG0E96",2,1,2,270,0,66.6,17908,19231,20101,20343,20847,21548,21902],
+["XEG2J39",2,2,1,300,0,83.1,18059,20128,20950,21151,21891,22858,23042],
+["LTR8J85",2,0,1,270,1,66.6,18268,19811,20308,20509,21025,21843,22262],
+["YCM0J57",2,2,0,270,1,83.1,18419,20957,21356,21583,22013,22823,23402],
+["YXY2C69",2,1,2,300,0,66.6,18628,20109,20668,20879,21596,22310,22622],
+["PKM9G14",1,1,2,330,0,74.7,18860,20675,20915,21150,22218,23030,23342],
+["HBC5G26",0,1,2,270,1,81.2,18890,20922,21767,21953,22358,23284,23762],
+["RWH7G90",1,0,1,300,0,66.6,18988,20316,20556,20808,21614,22353,22982],
+["UXA5D70",0,1,0,270,1,83.1,19139,21774,22213,22434,22916,23805,24122],
+["JVJ0J46",2,2,1,300,0,83.1,19499,21363,21962,22223,22906,24314,24482],
+["GFH0F63",1,0,0,300,0,66.6,19708,20563,21410,21601,22248,23308,23702],
+["RPA4D60",1,0,1,300,1,70.6,19829,21417,21964,22209,22533,23377,24062],
+["EGM6D25",1,0,0,330,0,83.1,19859,21985,22413,22657,23356,24383,24842],
+["URA9J37",1,2,2,330,0,70.6,20189,21969,22904,23158,23346,24046,24422],
+["CYV8A68",1,2,1,330,0,83.1,20219,22925,23165,23371,23425,24527,25202],
+["CMX2C31",0,1,2,330,0,70.6,20549,22220,22460,22664,23464,24187,24782],
+["NLJ3C44",1,1,2,300,1,83.1,20579,22468,23352,23610,24226,25121,25562],
+["TWR6A59",2,0,0,270,1,70.6,20909,22434,22912,23098,23853,24627,25142],
+["RRJ4C63",1,0,0,330,0,83.1,20939,22919,23396,23643,24431,25466,25922],
+["ACZ6H51",1,1,1,330,0,83.1,21299,23359,24014,24208,24575,25828,26282],
+["TKL4E65",2,2,2,330,0,66.6,21508,23172,23415,23679,24340,24975,25502],
+["JWY7C43",2,2,1,360,0,83.1,21659,23436,23676,23899,24640,26171,26642],
+["VYG0H10",2,0,0,330,1,66.6,21868,23403,24135,24359,24778,25527,25862],
+["JTH9E42",0,1,2,360,0,70.4,21997,24035,24514,24703,25023,25806,26222],
+["KFL3B28",2,1,2,360,0,82.9,22027,24535,24920,25123,25882,26757,27002],
+["KDA9H86",2,1,1,330,1,83.1,22379,24927,25412,25668,26351,27077,27362],
+["WAD2B82",2,0,0,330,1,66.6,22588,24156,24720,24951,25707,26376,26582],
+["JKS5C56",1,0,1,360,0,76.6,22709,24727,25466,25727,25876,26647,27302],
+["WCT6C51",2,0,0,360,0,83.1,22739,25487,25803,26046,26682,27511,27722],
+["SWB6C38",1,2,2,360,0,86.1,22918,23684,24334,24526,25301,27505,28082],
+["WKF6C71",1,2,0,390,0,66.6,22948,24341,25095,25354,25514,26225,26942],
+["MXD6G42",1,2,0,360,1,70.6,23429,25116,25836,26056,26273,27212,27662],
+["ZMJ0B90",1,2,1,390,0,83.1,23459,25857,26474,26695,26695,27811,28442],
+["JKZ2J10",1,2,2,390,0,83.1,23819,26495,26947,27176,27620,28634,28802],
+["RUT8C22",0,1,2,390,0,66.6,24028,25419,26130,26317,26937,27710,28022],
+["UTL5H15",1,0,0,390,0,89.6,24149,25810,26050,26272,27260,29354,29522],
+["BFZ2D25",1,0,1,360,1,83.1,24179,26057,26954,27144,27859,28994,29162],
+["UMT1B81",2,1,1,390,0,66.6,24388,26137,26519,26746,27257,27919,28382],
+["AZN9G81",2,1,0,330,1,66.6,24748,26526,27049,27304,27691,28269,28742],
+["LSB6B72",2,1,0,360,1,83.1,24899,27070,27773,28038,28449,29234,29882],
+["JNS5F37",2,2,2,390,0,66.6,25109,26968,27687,27882,27890,28722,29102],
+["PXW9C27",2,1,1,420,0,83.0,25262,27781,28246,28493,28983,29819,30242],
+["HCC6B85",2,0,1,390,1,66.4,25480,26961,27286,27533,28115,28803,29462],
+["WSN2H12",1,0,2,420,0,75.5,25652,27294,27534,27740,28873,29801,30182],
+["THP3E66",2,0,2,420,0,82.0,25682,27555,28515,28696,29414,30354,30602],
+["NZS2H99",2,2,2,420,0,66.2,25850,27708,28058,28316,28783,29366,29822],
+["CGG9H46",2,0,1,390,1,82.8,25994,28522,29136,29368,29999,30794,30962],
+["CYC3A27",2,1,0,420,0,82.7,26360,28253,28852,29118,29414,30803,31322],
+["VRM6C19",1,2,1,450,0,67.6,26488,28079,28428,28617,29174,30174,30542],
+["SCJ4J75",2,0,2,420,0,82.6,26727,29146,29556,29770,30449,31358,31682],
+["ZFE7F43",1,2,0,390,1,65.7,26961,28449,28689,28927,29546,30417,30902],
+["WVL5H35",1,1,2,420,1,70.0,27063,28873,29616,29814,29981,31014,31262],
+["TDH2B82",1,1,0,420,1,82.5,27093,29637,29877,30074,30465,31682,32042],
+["PNX1F78",1,0,2,450,0,82.4,27459,29577,30537,30790,31194,32107,32402],
+["RRY8F98",1,2,1,450,0,65.3,27701,28696,29298,29507,30354,31243,31622],
+["VLK7B35",1,1,1,420,1,82.3,27825,29884,30360,30571,31423,32506,32762],
+["FFK8E20",0,2,1,450,0,65.2,28072,29319,29603,29853,30974,31566,31982],
+["XBG2H56",1,0,0,450,0,82.2,28191,30558,30798,30999,31730,32954,33122],
+["CET9B37",2,2,0,480,0,65.0,28442,29610,30570,30803,30983,31625,32342],
+["XND7D77",0,2,1,450,0,82.1,28557,30591,31353,31594,31746,33231,33482],
+["TSD1D57",2,1,2,480,0,64.8,28811,30367,30607,30824,31491,32258,32702],
+["AYF5D59",2,0,0,450,1,68.7,28940,30805,31130,31400,31805,32424,33062],
+["YKR7F13",2,0,0,450,1,81.2,28970,31137,31762,32031,32513,33284,33842],
+["SNW4G37",2,2,2,480,0,69.4,29255,31374,31719,31954,32306,32958,33422],
+["ZER3G63",2,2,2,480,0,81.9,29285,31740,32084,32272,33006,33934,34202],
+["ZPA7J23",1,1,2,480,0,69.2,29630,30614,31420,31604,32155,33177,33782],
+["NFE7B91",1,1,1,510,0,74.7,29660,31441,31827,32039,32686,33585,34142],
+["CGR8D23",2,1,1,450,1,81.2,29690,31848,32808,33033,33411,34218,34562],
+["PMX3H32",2,1,2,480,0,81.8,30012,32829,33528,33788,33982,34754,34922],
+["CTA7H85",2,2,0,450,1,81.8,30375,32105,32519,32740,33464,34989,35282],
+["WMY1A34",1,0,0,450,1,65.8,30551,31769,32448,32690,33008,33850,34502],
+["LLL1E89",1,0,2,480,1,68.7,30740,32469,33031,33225,33225,34288,34862],
+["WZC7E99",1,0,0,510,0,81.2,30770,33052,33292,33485,33898,35144,35642],
+["SKN8C94",1,0,1,510,0,81.7,31101,33313,33948,34205,34732,35617,36002],
+["TFW1B88",1,2,1,510,0,64.2,31367,32526,32766,32971,33764,34684,35222],
+["LGH9C68",1,1,2,510,0,88.1,31434,33549,33888,34085,34336,36554,36722],
+["UDN7A84",1,1,0,480,1,81.6,31464,33909,34608,34815,35192,36194,36362],
+["XLB6D76",2,2,1,510,0,64.2,31732,32774,33417,33671,34570,35140,35582],
+["MXG9F43",2,2,2,540,0,64.1,32098,33424,33827,34053,34802,35457,35942],
+["EHF0D65",2,2,2,510,0,81.5,32190,33848,34808,35052,35637,36469,37082],
+["VJV8C95",2,0,0,510,1,64.0,32462,33969,34209,34433,35037,35793,36302],
+["HYH9B74",2,2,1,540,0,81.5,32552,34815,35326,35588,36130,36911,37442],
+["PSF3F22",0,1,1,510,1,64.0,32822,34629,35058,35320,35320,35950,36662],
+["HTJ0B20",2,2,2,570,0,81.5,32912,35334,35847,36067,36555,37483,37802],
+["RAB1J74",2,0,0,540,0,66.3,33045,34216,35108,35337,35841,36507,37022],
+["HXX7G20",2,0,0,570,0,81.5,33272,35129,35708,35968,36555,37994,38162],
+["ZZX2D80",1,1,1,540,0,64.0,33542,35079,35328,35519,35665,36666,37382],
+["UKA8B47",2,2,1,540,0,81.5,33632,35854,36360,36587,37091,37862,38522],
+["SFE7G30",1,1,0,570,0,64.0,33902,35349,36033,36240,36303,37231,37742],
+["DYJ9C80",1,0,2,570,0,69.0,33962,35729,36303,36558,36669,37509,38102],
+["GGH8J42",1,0,0,570,0,81.5,33992,36324,36843,37028,37279,38405,38882],
+["FME6D67",1,2,1,570,0,81.5,34352,36367,37237,37440,37826,39074,39242],
+["UNL8F76",1,1,1,510,1,64.0,34622,36054,36294,36497,36714,37778,38462],
+["BVB6F49",1,2,0,600,0,81.5,34712,37258,37588,37836,38453,39336,39602],
+["RTX4G73",2,0,2,600,0,64.0,34982,36864,37104,37295,37531,38259,38822],
+["EPU4G42",1,1,2,600,0,81.5,35072,36301,36787,36981,37557,39675,39962],
+["LWJ5B31",2,1,1,600,0,64.0,35342,36794,37034,37278,37910,38482,39182],
+["AJG3C27",2,2,1,570,0,81.5,35432,37595,37933,38140,38662,39649,40322],
+["JNK6G62",2,0,0,540,1,64.0,35702,37111,37491,37752,38169,38825,39542],
+["VKR1J21",2,2,2,600,0,81.5,35792,37941,38901,39158,39233,40066,40682],
+["PTB1C42",2,1,2,600,0,64.3,36046,37055,37982,38171,38431,39185,39902],
+["TRE3H21",1,1,1,600,0,74.7,36140,37989,38435,38698,39254,40082,40622],
+["BXA3C69",2,1,0,600,0,81.2,36170,38456,38869,39098,39816,40598,41042],
+["ZNL0J98",2,0,0,540,1,65.8,36316,37498,38393,38623,39005,39636,40262],
+["SXG2F88",0,1,2,630,0,82.8,36435,38876,39239,39437,40372,41234,41402],
+["SJZ8D60",2,2,1,540,1,83.7,36741,38922,39552,39790,39829,41198,41762],
+["MJB3A96",1,0,0,630,0,68.8,36856,38401,39138,39361,39384,40387,40982],
+["DUH3J75",1,0,2,600,0,72.1,37017,39159,39400,39595,39723,40653,41342],
+["LSN6D66",1,0,0,600,0,84.6,37047,39421,40186,40435,40435,41479,42122],
+["GRA9G37",1,2,1,630,0,72.0,37380,39559,39799,40032,40247,40985,41702],
+["ECW3F91",1,2,1,630,0,84.5,37410,39820,40405,40614,41033,42253,42482],
+["KGG3H75",1,2,0,600,0,86.4,37659,40412,40757,40938,41527,42674,42842],
+["HRK1J33",2,0,0,630,0,73.3,37666,40193,40433,40613,40778,41542,42062],
+["CWV3E14",1,1,2,630,0,87.3,37965,39247,40207,40476,40701,42729,43202],
+["KAH9H14",2,1,2,600,1,73.8,37995,40228,40758,40972,41282,42076,42422],
+["GPV0D13",2,0,1,660,0,76.3,38206,40454,41208,41474,41474,42116,42782],
+["XJE5C27",1,1,1,660,0,88.2,38271,40765,41352,41569,42301,43394,43562],
+["XBZ5H47",2,2,0,630,0,77.8,38476,40764,41427,41665,41834,42425,43142],
+["ADS3G84",2,1,1,600,1,89.1,38577,41373,41996,42179,42296,43217,43922],
+["DSG6E34",2,0,2,660,0,78.9,38770,41229,41712,41925,42129,42948,43502],
+["MUZ3E42",2,1,2,660,0,90.0,38883,42017,42436,42672,43128,43891,44282],
+["FHU0B24",2,2,0,660,0,78.1,39175,41435,42223,42475,42605,43305,43862],
+["VDK4G55",2,1,1,600,1,89.8,39254,42443,42981,43234,43433,44280,44642],
+["BPP1H21",1,0,2,660,0,77.4,39580,41733,41973,42215,42777,43505,44222],
+["EEP9F87",2,2,0,660,0,89.9,39610,42230,42741,43008,43416,44834,45002],
+["ZMV0H86",1,0,0,690,0,76.6,39985,41994,42479,42678,43113,44022,44582],
+["ABS6J27",1,2,2,660,0,75.9,40390,42762,43002,43219,43553,44584,44942],
+["PTZ8J69",2,2,2,690,0,82.4,40420,43023,43419,43633,44071,45019,45362],
+["JLA9A17",1,1,0,660,0,95.0,40742,42989,43229,43478,44202,46274,46442],
+["MWB9J77",1,2,1,690,0,88.5,40771,43440,44185,44417,44849,45773,46082],
+["GMY4H13",2,1,1,630,1,82.5,40772,43236,43476,43657,44329,45239,45722],
+["UCD9F47",1,0,1,690,0,75.1,40795,42486,43192,43401,43628,44669,45302],
+["YMN6H91",1,0,2,690,0,74.4,41200,43213,43676,43926,44632,45494,45662],
+["ZJW6J12",1,2,2,690,0,87.6,41545,44206,44831,45032,45549,46634,46802],
+["XTC3F26",0,0,2,690,0,73.6,41605,43697,44210,44448,45067,45656,46022],
+["GCF5H31",2,1,0,720,0,73.1,41994,43483,44301,44499,45067,45778,46382],
+["KGG1D73",1,1,1,720,0,85.6,42024,44308,44780,45020,45826,46737,47162],
+["FGS8J41",2,0,1,660,1,74.2,42289,44231,44916,45130,45419,46215,46742],
+["WHZ2B80",2,0,0,720,0,86.7,42319,44937,45177,45429,45958,46805,47522],
+["ZRK4B35",0,2,2,720,0,71.4,42820,44852,45401,45637,45836,46451,47102],
+["CHH2D55",2,1,1,690,0,87.7,42980,44787,45583,45766,46316,47868,48242],
+["JXG1D55",2,1,0,720,0,81.2,43010,45604,46133,46344,46853,47714,47882],
+["CDR4A26",2,2,2,720,0,70.6,43225,45422,45909,46093,46524,47294,47462],
+["UAM3F77",0,1,2,720,0,85.4,43480,46154,46532,46776,47711,48434,48602],
+["XBE2B62",1,0,0,690,1,69.9,43630,45184,45424,45641,46429,47458,47822],
+["FNV9E52",2,1,1,750,0,84.9,43867,46553,46793,46986,47916,48794,48962],
+["YWS4G62",1,2,1,750,0,69.1,44035,45930,46170,46440,46785,47586,48182],
+["MST3G68",1,0,2,720,0,72.0,44224,45431,46015,46256,47158,47886,48542],
+["SBK5B23",1,0,1,750,0,84.5,44254,46036,46908,47111,47634,48880,49322],
+["AUT6E27",1,1,0,750,0,84.0,44641,46801,47512,47768,48495,49514,49682],
+["XHJ0D99",1,2,0,750,0,67.6,44845,46191,46587,46774,47506,48447,48902],
+["JTH1G72",2,0,0,660,1,71.1,44998,46929,47169,47396,47989,48614,49262],
+["HLV9J15",1,0,1,750,0,83.6,45028,47176,47988,48215,48928,49874,50042],
+["XGB0H82",1,2,2,780,0,83.1,45415,46608,47568,47791,48066,50234,50402],
+["DNE8B88",2,2,2,780,0,66.1,45655,47589,47829,48090,48614,49268,49622],
+["FBN5B89",1,0,0,780,0,82.7,45802,48009,48477,48741,49588,50594,50762],
+["KBH5J76",0,1,0,720,1,65.4,46060,47520,47922,48142,48794,49574,49982],
+["CKT0D88",2,2,1,750,0,69.7,46159,47836,48648,48840,48974,49704,50342],
+["DLN1E97",1,2,1,780,0,82.2,46189,48669,48909,49139,49994,50954,51122],
+["FJF2F10",2,1,2,780,0,69.3,46546,47929,48659,48917,49448,50129,50702],
+["MNA6D27",2,1,1,780,0,81.8,46576,48666,49092,49282,49884,50786,51482],
+["MXE0F54",0,0,0,720,1,69.0,46922,48498,49458,49663,49754,50594,51062],
+["TGG7B66",0,0,0,750,1,81.5,46952,49479,49786,49993,50686,51674,51842],
+["HJD9G11",1,1,2,810,0,74.7,47300,49100,49340,49586,50414,51121,51782],
+["FCB0J43",2,1,2,810,0,81.2,47330,49355,50315,50551,51270,52015,52202],
+["VEA2D15",2,2,2,810,0,64.0,47582,48916,49525,49720,50309,51044,51422],
+["YNJ6A63",2,2,1,810,0,81.5,47672,49532,50088,50287,50909,52394,52562],
+["KAA8J25",1,0,0,780,0,69.0,48002,49807,50148,50411,50658,51487,52142],
+["FKA6G59",1,0,2,780,0,81.5,48032,50169,50547,50757,51283,52500,52922],
+["GNR5A63",1,1,0,810,0,81.5,48392,50322,51168,51417,51535,52582,53282],
+["KLL7F24",1,2,1,810,0,64.0,48662,50109,50508,50690,51128,52089,52502],
+["FYX9D79",0,2,0,750,1,68.7,48740,50529,50769,51000,51854,52464,52862],
+["BEV1D54",1,2,2,810,0,81.2,48770,50776,51484,51716,52548,53474,53642],
+["BBG0G56",2,1,2,840,0,69.0,49082,51189,51429,51694,52195,52839,53222],
+["XFN5E17",1,1,0,840,0,81.5,49112,51436,51676,51894,52630,53834,54002],
+["LNL3F53",1,0,1,840,0,81.5,49472,50568,51528,51797,52137,54168,54362],
+["HKA7A80",0,0,0,840,0,64.0,49742,51549,51888,52104,52512,53304,53582],
+["VWH1H14",1,1,2,780,1,81.5,49832,51683,52240,52473,53566,54508,54722],
+["GZB6C32",2,2,1,780,1,64.0,50102,51505,52465,52664,52664,53371,53942],
+["PWM3G60",2,0,2,840,0,69.0,50162,51909,52201,52452,53019,53721,54302],
+["PCN5E74",2,0,1,840,0,81.5,50192,52209,52670,52855,53551,54466,55082],
+["BJL4G85",2,2,0,840,0,69.0,50522,52486,53058,53271,53352,54170,54662],
+["BKH7G90",0,2,0,840,0,81.5,50552,53079,53402,53615,54308,55274,55442],
+["ZVX8A19",0,2,1,780,1,81.5,50912,53409,54033,54239,54646,55634,55802],
+["PFB4G68",0,1,2,870,0,64.0,51182,52247,53102,53304,53769,54484,55022],
+["KZX4J38",2,1,2,870,0,81.5,51272,53123,53688,53946,54532,55994,56162],
+["WSY0B98",1,0,0,870,0,64.0,51542,52677,52917,53157,53998,54735,55382],
+["YLC6E92",1,1,2,870,0,74.7,51620,53709,54293,54556,54556,55385,56102],
+["VBZ5E45",2,1,0,870,0,81.2,51650,54314,54706,54953,55396,56126,56522],
+["UCE7E41",1,0,1,840,0,64.0,51902,52924,53418,53686,54216,55025,55742],
+["ANL6C72",1,0,1,870,0,81.5,51992,53439,54222,54416,55073,56184,56882],
+["FHB2F88",1,0,0,870,0,81.5,52352,54229,55052,55274,55832,57016,57242],
+["TKG5J93",1,2,0,870,0,66.4,52479,54054,54456,54679,54783,55784,56462],
+["NNA9D63",1,0,1,900,0,81.5,52712,55059,55491,55719,56232,57177,57602],
+["GRX3B97",2,1,1,870,0,64.0,52982,54727,54967,55156,55682,56437,56822],
+["BSL5H69",1,2,2,900,0,81.5,53072,54477,54873,55059,55433,57535,57962],
+["LWR9G51",2,2,0,810,1,64.0,53342,54880,55315,55546,56174,56803,57182],
+["XDN0F84",0,0,0,840,1,81.5,53432,55512,56330,56550,56983,57911,58322],
+["ZFW3C40",2,1,2,870,0,64.0,53702,54974,55724,55982,56174,56854,57542],
+["RFW5E71",0,0,1,900,0,81.5,53792,56337,57071,57332,57379,58186,58682],
+["VMH6D97",2,2,1,900,0,64.3,54046,55336,55729,55920,56485,57215,57902],
+["ABC8G25",0,0,2,900,0,81.9,54129,57092,57349,57593,57926,58649,59042],
+["JHG1A29",2,1,2,930,0,65.9,54306,55745,56289,56534,57110,57681,58262],
+["BXR1F84",1,2,0,900,0,69.2,54470,55736,56214,56469,57064,57905,58622],
+["UAL3G15",1,2,2,930,0,93.7,54500,56235,57195,57464,57583,59613,60122],
+["YHN0D23",2,2,0,840,1,81.2,54530,57216,57908,58091,58091,59014,59402],
+["UWZ8F75",1,1,1,930,0,71.0,54720,56297,56836,57040,57225,58288,58982],
+["RJY5A16",1,1,0,900,0,74.7,54860,56843,57209,57396,57953,58895,59342],
+["NHL6H72",0,1,1,930,0,81.2,54890,57216,58073,58309,58366,59129,59762],
+["HPB8A73",1,2,0,930,0,85.5,55353,57929,58311,58529,58943,59940,60482],
+["YKJ7C13",1,0,1,930,0,71.8,55396,57356,57596,57837,58336,59065,59702],
+["XKW2A14",1,2,1,900,0,86.4,55659,58332,58844,59045,59113,60197,60842],
+["SRJ8D31",0,0,2,930,0,73.3,55666,57603,57983,58183,58880,59599,60062],
+["ARV5F77",0,1,0,900,1,74.8,55936,58094,58854,59066,59155,59976,60422],
+["UDY8H14",1,2,0,930,0,87.3,55965,58865,59520,59769,59988,61034,61202],
+["NBT3B98",2,1,1,960,0,76.3,56206,58875,59115,59367,59428,60127,60782],
+["MTW7G87",1,0,2,960,0,93.4,56315,57990,58757,58954,59661,61754,61922],
+["ESW4H32",1,0,1,960,0,86.9,56345,58764,59724,59933,60245,61394,61562],
+["RSH1J16",2,1,2,930,0,77.8,56476,59122,59362,59597,60033,60648,61142],
+["HER9F49",2,2,0,870,1,78.9,56770,59541,59829,60043,60043,60838,61502],
+["CCN4J38",2,1,2,960,0,90.0,56883,59369,60252,60491,60828,61565,62282],
+["NBN5D82",2,0,1,960,0,78.1,57175,59745,60025,60292,60505,61145,61862],
+["KDN8B63",2,1,1,930,0,90.3,57223,60259,60854,61121,61325,62114,62642],
+["HEG5F36",2,0,0,900,1,77.4,57580,60032,60656,60889,60900,61505,62222],
+["EVU8B58",2,0,0,960,0,89.9,57610,60664,61011,61264,61685,62534,63002],
+["DLD6D28",1,2,0,990,0,76.6,57985,59850,60305,60486,61214,62183,62582],
+["GTP6B78",2,0,1,990,0,89.4,57997,61018,61444,61656,62223,63194,63362],
+["XTX4B62",2,1,2,990,0,89.0,58384,60875,61350,61550,61692,63191,63722],
+["YAH1D77",1,2,1,960,0,75.9,58390,60326,60566,60775,61574,62615,62942],
+["XMF7J34",2,0,0,990,0,88.5,58771,61451,61691,61932,62867,63615,64082],
+["JJZ4F10",1,2,2,900,1,75.1,58795,60587,61279,61495,61934,62965,63302],
+["WJK6G56",1,1,0,990,0,75.6,59128,61371,61616,61885,62363,63163,63662],
+["ZZE4E66",1,1,2,960,0,88.1,59158,61637,62597,62866,63013,63996,64442],
+["NLB5F66",1,1,1,990,0,87.6,59545,62618,62882,63063,63488,64634,64802],
+["XKB4A29",1,2,1,990,0,73.6,59605,61300,62016,62251,62663,63420,64022],
+["SZL8D77",2,0,1,1020,0,72.9,60010,61699,62255,62439,63242,64010,64382],
+["JTK7D42",1,0,2,1020,0,85.4,60040,62276,63236,63468,64071,64994,65162],
+["PDU7J70",1,2,0,1020,0,86.7,60319,62037,62488,62754,63335,65354,65522],
+["JFH3H33",2,2,2,960,1,72.1,60415,62495,62735,62947,63371,64190,64742],
+["XME5D19",2,0,2,930,1,86.3,60706,63257,64045,64260,64260,65206,65882],
+["YMJ3E87",2,1,0,1020,0,71.4,60820,62889,63129,63367,63795,64385,65102],
+["HNH9H81",2,0,1,990,0,85.8,61093,64066,64451,64648,64916,65778,66242],
+["UHT7B44",2,2,1,1020,0,70.6,61225,62756,63320,63518,64158,64868,65462],
+["KSR7A65",2,0,0,1020,0,85.4,61480,64472,64833,65062,65444,66227,66602],
+["JWL0J19",2,1,0,1020,0,69.9,61630,63136,63979,64187,64565,65379,65822],
+["MNE7D85",1,2,1,1050,0,69.2,62030,63327,63581,63832,64814,65675,66182],
+["CLZ7G55",1,2,2,1020,0,74.7,62060,63602,64562,64796,65174,65914,66542],
+["GRB7F14",2,2,1,1050,0,81.2,62090,64583,65103,65292,65826,66728,66962],
+["SNC7E18",2,1,2,1050,0,84.5,62254,63986,64266,64488,65254,66824,67322],
+["VLS9D54",1,1,0,960,1,68.7,62780,64273,64513,64708,65555,66485,66902],
+["CKN5J25",1,1,2,1050,0,81.2,62810,64520,65453,65717,66094,67098,67682],
+["SPS8H30",2,2,0,1020,0,77.1,62998,65124,65364,65622,66407,67089,67622],
+["GSG2G58",1,2,1,1050,0,83.6,63028,65371,65860,66107,66739,67622,68042],
+["CGT0B68",1,0,1,1050,0,66.9,63250,64854,65537,65783,65854,66559,67262],
+["AEU8F84",1,1,0,1080,0,83.1,63415,65460,65825,66028,66698,67945,68402],
+["CAK3F75",1,1,2,1080,0,82.7,63802,65832,66711,66967,67423,68440,68762],
+["RDF8H28",0,0,1,1080,0,65.4,64059,65558,66139,66345,66776,67614,67982],
+["NAS4G57",1,1,1,1020,1,82.2,64189,66732,67083,67326,67802,68677,69122],
+["VAY1H84",2,0,2,1020,1,64.6,64465,66160,66400,66589,66872,67625,68342],
+["ZUT8A73",0,2,0,1080,0,81.8,64576,65867,66827,67019,67269,68776,69482],
+["GPY6D95",2,0,1,1080,0,64.3,64846,66407,66982,67243,67662,68318,68702],
+["YGG8G42",2,1,2,1080,0,81.9,64929,67104,67909,68129,68501,69429,69842],
+["RDT3F12",0,2,2,1110,0,65.8,65116,66834,67453,67673,67673,68453,69062],
+["WEF0B22",1,2,0,1110,0,74.7,65300,67474,67747,67974,68298,69065,69782],
+["JDY7D66",2,2,0,1110,0,81.2,65330,67768,68358,68592,69049,69818,70202],
+["XTN4H67",0,0,1,1080,0,67.3,65386,67003,67275,67461,68366,69110,69422],
+["SZZ4C28",1,1,1,1050,1,74.7,65660,67916,68602,68857,68857,69697,70142],
+["VCL2J36",2,1,1,1110,0,81.2,65690,68623,69031,69217,69217,70132,70562],
+["FMG9G28",2,2,2,1110,0,84.6,65847,68365,68719,68937,69558,70508,70922],
+["XZK1F73",1,0,2,1110,0,85.5,66153,67282,67956,68224,68620,70652,71282],
+["ZZT5A12",1,0,0,1110,0,71.8,66196,67963,68896,69098,69245,70143,70502],
+["XUB5J56",1,2,0,1080,0,86.4,66459,68726,69079,69319,70323,71238,71642],
+["UYM9B85",1,0,1,1020,1,73.3,66466,68917,69295,69535,69745,70484,70862],
+["NZY4E47",2,1,0,1110,0,74.8,66736,69052,69540,69791,69998,70699,71222],
+["HHL6G71",1,1,1,1050,1,87.3,66766,69561,69801,70011,70619,71834,72002],
+["YKD9B71",0,0,1,1140,0,76.3,67006,69316,69980,70193,70193,71011,71582],
+["DDA8D30",1,0,2,1140,0,88.2,67071,70001,70658,70907,71015,72063,72362],
+["RDW7D74",2,2,2,1110,0,77.8,67276,69087,70047,70231,70556,71324,71942],
+["GLF5F47",1,0,0,1140,0,89.1,67377,70679,70997,71234,71418,72323,72722],
+["YSA6E73",0,2,1,1140,0,79.0,67562,70068,70861,71127,71127,71769,72302],
+["FUJ4G68",0,1,0,1140,0,90.0,67683,69808,70538,70737,70879,72365,73082],
+["ZMP2B83",2,1,2,1140,0,79.0,67923,70545,71109,71324,71372,72165,72662],
+["PMN0E14",2,0,2,1110,0,90.5,68012,71018,71749,71964,72213,73154,73442],
+["JLS6B78",2,2,1,1140,0,79.0,68284,70882,71354,71537,71817,72574,73022],
+["HUH7A96",2,2,0,1110,0,90.5,68373,71361,72195,72408,72460,73428,73802],
+["JYL7A94",1,1,1,1080,1,79.0,68645,71116,71400,71631,72014,72764,73382],
+["MCM8H70",2,2,1,1110,1,90.5,68733,72202,72442,72693,72754,73606,74162],
+["SSP8J35",1,0,2,1140,0,78.9,69006,71756,71996,72243,72243,73115,73742],
+["RNJ3F79",2,2,0,1140,0,90.5,69094,72449,73184,73423,73476,74228,74522],
+["GRD0A93",1,1,0,1140,0,78.9,69367,71408,72225,72494,72578,73385,74102],
+["MPN3H65",0,0,2,1140,0,90.5,69454,72003,72725,72927,73202,74697,74882],
+["SZU9C89",1,1,1,1110,1,78.9,69728,72233,72560,72778,72944,73968,74462],
+["TSP1F77",1,1,0,1170,0,90.5,69815,72568,73215,73433,73433,74634,75242],
+["SSL8G71",1,0,2,1140,0,78.9,70089,72732,72972,73158,73233,74204,74822],
+["VVZ5C72",2,2,1,1140,1,78.9,70450,73191,73458,73691,73846,74465,75182],
+["WBC7D39",2,0,0,1140,1,78.8,70811,72980,73828,74078,74276,74980,75542],
+["XLN1F21",1,1,0,1200,1,38.8,74977,75013,75343,75553,75673,76840,77302],
+["ZHL1E90",2,2,1,1230,1,32.2,76128,76164,76467,76677,76826,77668,78061],
+["SUP7B51",1,0,1,1230,1,54.4,77339,77375,77674,77884,78029,80189,80604],
+["NLD1J85",2,1,2,1290,0,33.9,78438,78474,78760,78970,79125,80038,80474],
+["SZV6B44",1,2,2,1290,1,37.3,79477,79513,79808,80018,80184,81285,81713],
+["ABS3J79",2,0,0,1290,1,27.3,80629,80665,80915,81125,81231,81954,82268],
+["YUS5J44",1,1,0,1320,1,29.7,81735,81771,82013,82223,82317,83195,83515]
+];
+const AVISOS = [
+[0, 19, "O movimento no gate está normal e há vagas nas docas.", "Manter o ritmo das operações e acompanhar o fluxo.", 1],
+[19, 31, "O veículo XUF0E88 chegou atrasado ao porto e está na doca 1 de carga.", "Avisar o cliente sobre o atraso do veículo.", 1],
+[31, 37, "A operação no porto segue em fluxo normal com vagas nas docas.", "Manter o ritmo de trabalho e continuar acompanhando os acessos.", 1],
+[37, 51, "O veículo DWE9B64 chegou atrasado ao porto e ocupa a doca 1 de descarga.", "Combinar a saída diretamente com o motorista.", 1],
+[51, 56, "Operação estável com fila normal no gate e vagas disponíveis.", "Manter o acompanhamento regular da movimentação.", 1],
+[56, 69, "Na doca 2 de carga, o caminhão AWS6J64 chegou atrasado ao porto.", "Informar o cliente a respeito do atraso registrado.", 1],
+[69, 74, "Fila do gate equilibrada e docas com vagas no período.", "Acompanhar o andamento das rotinas no pátio.", 1],
+[74, 104, "O caminhão TCV3A94 chegou atrasado ao porto e está na doca 2 de descarga.", "Alinhar o horário de saída com o condutor.", 1],
+[104, 109, "O veículo TCV3A94 na doca 2 de descarga passou da meta de tempo da operação.", "Ver com a equipe da doca o que falta para liberar a vaga.", 1],
+[109, 121, "O veículo MHH6H26 chegou atrasado ao porto e está na doca 3 de descarga.", "Notificar o cliente quanto ao atraso do caminhão.", 1],
+[121, 124, "Fluxo no gate dentro da normalidade e docas com vagas.", "Manter o ritmo do trabalho e supervisionar a tela.", 1],
+[124, 135, "O caminhão AWF9A19 chegou atrasado ao porto e opera na doca 1 de carga.", "Combinar a liberação com o motorista.", 1],
+[135, 142, "Situação regular no gate e docas disponíveis no momento.", "Seguir acompanhando o painel do pátio.", 1],
+[142, 154, "Na doca 1 de descarga, o veículo ZLX2F73 chegou atrasado ao porto.", "Avisar o cliente referente ao atraso ocorrido.", 1],
+[154, 162, "Fila normal no gate e atendimento sem retenções nas docas.", "Manter o ritmo atual de trabalho no porto.", 1],
+[162, 175, "O caminhão PPH9A44 chegou atrasado ao porto e está na doca 2 de carga.", "Avisar o cliente sobre o atraso da operação.", 1],
+[175, 180, "Operação fluindo com fila normal e vagas disponíveis nas docas.", "Manter o ritmo e acompanhar a movimentação do porto.", 1],
+[180, 197, "O caminhão CYF6D87 chegou atrasado ao porto e encontra-se na doca 2 de descarga.", "Combinar a saída diretamente com o motorista.", 1],
+[197, 204, "Fluxo normal no gate e vagas garantidas nas docas de carga e descarga.", "Acompanhar os trabalhos e manter o ritmo atual.", 1],
+[204, 219, "Na doca 3 de carga, o caminhão REA1J37 está presente após chegar atrasado.", "Notificar o cliente quanto ao atraso verificado.", 1],
+[219, 221, "Fila do gate está normal e há vagas nas docas de carga e descarga.", "Manter a rotina de atendimento e acompanhar o pátio.", 1],
+[221, 238, "O caminhão VPS0J49 chegou atrasado ao porto e está ocupando a doca 3 de descarga.", "Alinhar a liberação da doca com o condutor.", 1],
+[238, 253, "O caminhão MXP1B47 chegou atrasado ao porto e está na doca 1 de carga.", "Informar o cliente sobre a ocorrência do atraso.", 1],
+[253, 308, "As docas possuem vagas disponíveis e a fila do gate está normal.", "Acompanhar a movimentação e manter o ritmo atual das operações.", 1],
+[308, 313, "Na doca 1 de carga, o caminhão MGG7B97 chegou atrasado ao porto.", "Avisar o cliente a respeito do atraso.", 1],
+[313, 317, "O caminhão VKX7E25 chegou atrasado ao porto e se encontra na doca 1 de descarga.", "Combinar a saída com o motorista no local.", 1],
+[317, 321, "O caminhão NPC3F19 está na doca 3 de carga após ter chegado atrasado ao porto.", "Reportar o atraso ao cliente responsável.", 1],
+[321, 325, "O veículo YLT9J32 chegou atrasado ao porto e ocupa a doca 2 de descarga.", "Alinhar o procedimento de saída com o motorista.", 1],
+[325, 331, "O caminhão FCJ7F50 chegou atrasado ao porto e está posicionado na doca 1 de carga.", "Avisar o cliente sobre a situação de atraso.", 1],
+[331, 335, "Caminhão FMX2J97 na doca 2 de carga passou da meta de tempo da operação.", "Verificar com a equipe da doca o que falta para liberar a vaga.", 1],
+[335, 337, "Caminhão FCJ7F50 chegou atrasado ao porto e está na doca 1 de carga.", "Combinar a saída com o motorista ou avisar o cliente do atraso.", 1],
+[337, 341, "Atualmente há {fila} na fila de espera.", "Manter o fluxo atual e acompanhar a movimentação do pátio.", 1],
+[341, 347, "O caminhão XWK0F64 chegou atrasado ao porto e está na doca 1 de carga.", "Avisar o cliente sobre o atraso do veículo.", 1],
+[347, 351, "O veículo CUJ3C17 chegou atrasado ao porto e está na doca 3 de descarga.", "Combinar a liberação diretamente com o motorista.", 1],
+[351, 361, "Na doca 2 de carga, o caminhão LTR8J85 está presente após chegar atrasado.", "Informar o cliente a respeito desse atraso.", 1],
+[361, 366, "O caminhão XWK0F64 na doca 1 de carga passou da meta de tempo.", "Ver com a equipe da doca o que falta para liberar a vaga.", 1],
+[366, 367, "A operação segue normal no gate e nas docas no momento.", "Manter o ritmo atual e acompanhar o fluxo.", 1],
+[367, 373, "O caminhão YCM0J57 chegou atrasado e opera na doca 1 de carga.", "Checar a saída com o motorista do veículo.", 1],
+[373, 376, "O caminhão HBC5G26 chegou atrasado na doca 3 de carga; docas de carga ocupadas.", "Notificar o cliente sobre o atraso registrado.", 1],
+[376, 382, "Docas de descarga todas ocupadas e caminhão RPA4D60 na doca 2 de descarga atrasado.", "Alinhar o término da operação com o motorista.", 1],
+[382, 396, "O caminhão UXA5D70 chegou atrasado ao porto e está na doca 1 de carga.", "Contatar o cliente para informar o atraso.", 1],
+[396, 398, "Todas as docas de descarga estão ocupadas no momento.", "Manter o ritmo e acompanhar a liberação.", 1],
+[398, 402, "Todas as docas de carga ocupadas e caminhão TWR6A59 na doca 1 de carga atrasado.", "Comunicar o atraso do veículo ao cliente.", 1],
+[402, 405, "O caminhão JVJ0J46 passou da meta de tempo na doca 2 de carga.", "Consultar o pessoal da doca para acelerar a liberação.", 1],
+[405, 413, "Na doca 3 de descarga, o caminhão NLJ3C44 encontra-se atrasado.", "Combinar o tempo restante com o motorista.", 1],
+[413, 425, "O veículo VYG0H10 chegou atrasado e está na doca 1 de carga.", "Atualizar o cliente quanto ao atraso do caminhão.", 1],
+[425, 429, "Há {fila} na fila.", "Manter o ritmo e acompanhar a operação atual.", 1],
+[429, 431, "O caminhão WAD2B82 chegou atrasado e está na doca 1 de carga.", "Avisar o cliente sobre o atraso do veículo.", 1],
+[431, 436, "O veículo JWY7C43 na doca 2 de carga passou da meta de tempo.", "Ver com a equipe da doca o que falta para liberar a vaga.", 1],
+[436, 438, "O caminhão WAD2B82 está na doca 1 de carga após chegar atrasado.", "Combinar a saída diretamente com o motorista.", 1],
+[438, 440, "Caminhão MXD6G42 chegou atrasado ao porto e agora está na doca 1 de descarga.", "Combinar a saída com o motorista ou avisar o cliente do atraso.", 1],
+[440, 451, "O veículo KDA9H86 chegou atrasado e ocupa a doca 2 de carga.", "Alinhar o horário de saída com o motorista.", 1],
+[451, 452, "O caminhão MXD6G42 está na doca 1 de descarga e chegou atrasado.", "Informa o cliente sobre a chegada em atraso.", 1],
+[452, 458, "O caminhão SWB6C38 passou da meta na doca 3 de descarga.", "Checar com os operadores o que resta para finalizar a doca.", 1],
+[458, 462, "A movimentação segue com {fila} na fila de espera.", "Continuar monitorando a entrada de veículos e a liberação de vagas.", 1],
+[462, 465, "Na doca 1 de carga, o caminhão AZN9G81 chegou atrasado.", "Avisar o destinatário sobre a ocorrência de atraso.", 1],
+[465, 469, "Docas de descarga ocupadas com BFZ2D25 atrasado na doca 2 de descarga.", "Conversar com o motorista para alinhar a liberação.", 1],
+[469, 475, "Docas de descarga ocupadas e HCC6B85 chegou atrasado na doca 2 de carga.", "Avaliar o impacto do atraso junto ao cliente.", 1],
+[475, 485, "O caminhão LSB6B72 está na doca 1 de carga tendo chegado atrasado.", "Combinar com o motorista o término do procedimento.", 1],
+[485, 489, "O veículo UTL5H15 na doca 1 de descarga passou da meta de tempo.", "Ver com a equipe da doca o que falta para liberar a vaga.", 1],
+[489, 493, "Constata-se que há {fila} na fila do porto.", "Seguir acompanhando a fila e manter a operação como está.", 1],
+[493, 500, "O caminhão ZFE7F43 chegou atrasado e opera na doca 1 de descarga.", "Comunicar o atraso do veículo ao cliente responsável.", 1],
+[500, 508, "O caminhão CGG9H46 chegou atrasado e está na doca 2 de carga.", "Avisar o cliente sobre o atraso do veículo.", 1],
+[508, 511, "Docas de carga e descarga ocupadas e TDH2B82 chegou atrasado na doca 1 de descarga.", "Combinar a liberação e saída com o motorista.", 1],
+[511, 513, "Docas ocupadas e o CYC3A27 na doca 1 de carga passou da meta.", "Verificar com a equipe da doca o que falta para liberar.", 1],
+[513, 524, "O TDH2B82 chegou atrasado e ocupa a doca 1 de descarga.", "Notificar o cliente sobre o atraso registrado.", 1],
+[524, 531, "Na doca 2 de descarga, o VLK7B35 chegou atrasado ao porto.", "Alinhar o horário de saída diretamente com o condutor.", 1],
+[531, 540, "O caminhão AYF5D59 chegou atrasado e atende na doca 1 de carga.", "Informar ao cliente a respeito do atraso.", 1],
+[540, 541, "Docas de descarga ocupadas e VLK7B35 chegou atrasado na doca 2 de descarga.", "Avaliar o impacto do atraso com o cliente.", 1],
+[541, 542, "Fila normal e todas as docas de descarga estão ocupadas.", "Manter a operação e acompanhar o fluxo.", 1],
+[542, 550, "O caminhão YKR7F13 chegou atrasado e ocupa a doca 1 de carga.", "Combinar a saída do veículo diretamente com o motorista.", 1],
+[550, 553, "O caminhão XND7D77 na doca 2 de carga passou da meta.", "Consultar a equipe da doca para agilizar a liberação.", 1],
+[553, 554, "O WMY1A34 chegou atrasado e encontra-se na doca 1 de descarga.", "Avisar a central sobre o atraso do veículo.", 1],
+[554, 557, "Docas de descarga todas ocupadas e LLL1E89 na doca 3 de descarga chegou atrasado.", "Combinar a saída com o motorista ou avisar o cliente do atraso.", 1],
+[557, 558, "Na doca 2 de carga, o CGR8D23 chegou atrasado ao porto.", "Tratar o atraso junto ao cliente responsável.", 1],
+[558, 578, "O CTA7H85 está na doca 1 de carga após chegar atrasado.", "Combinar o tempo de atendimento com o motorista.", 1],
+[578, 583, "O CTA7H85 na doca 1 de carga passou da meta de tempo.", "Ver com a equipe operacional o término do serviço.", 1],
+[583, 584, "Fila em ritmo normal e docas de descarga todas ocupadas.", "Acompanhar o andamento dos trabalhos nas docas.", 1],
+[584, 587, "O caminhão VJV8C95 chegou atrasado e está na doca 1 de carga.", "Avisar o cliente sobre o atraso ou alinhar a saída com o motorista.", 1],
+[587, 589, "O caminhão UDN7A84 chegou atrasado e opera na doca 1 de descarga.", "Combinar o tempo de saída com o motorista do veículo.", 1],
+[589, 599, "Caminhão PSF3F22 chegou atrasado ao porto e está na doca 2 de carga.", "Alinhar com o motorista a saída ou notificar o cliente sobre o atraso.", 1],
+[599, 603, "Docas de descarga todas ocupadas e UDN7A84 na doca 1 de descarga chegou atrasado.", "Avisar o cliente do atraso ou combinar a saída com o motorista.", 1],
+[603, 609, "O caminhão LGH9C68 passou da meta na doca 3 de descarga.", "Verificar com a equipe da doca o que falta para liberar a vaga.", 1],
+[609, 612, "Há {fila} na fila.", "Seguir monitorando o fluxo de veículos.", 1],
+[612, 629, "Na doca 2 de descarga, o caminhão UNL8F76 chegou atrasado.", "Notificar o cliente a respeito do atraso registrado.", 1],
+[629, 630, "Todas as docas de carga estão ocupadas no momento.", "Acompanhar o tempo das operações de carga para liberação de vaga.", 1],
+[630, 633, "O caminhão HXX7G20 passou da meta na doca 1 de carga.", "Checar com os operadores o motivo do tempo estendido na doca.", 1],
+[633, 637, "Todas as docas de descarga estão totalmente ocupadas.", "Monitorar o término dos descarregamentos para liberar vagas.", 1],
+[637, 638, "O caminhão JNK6G62 chegou atrasado e ocupa a doca 1 de carga.", "Alinhar o fluxo de saída diretamente com o condutor.", 1],
+[638, 647, "Há {fila} na fila e o caminhão JNK6G62 chegou atrasado na doca 1 de carga.", "Avaliar abrir o Gate 4 e checar o status com o motorista.", 1],
+[647, 651, "Há {fila} na fila e todas as docas de descarga estão ocupadas.", "Avaliar abrir o Gate 4 e monitorar a liberação das docas.", 1],
+[651, 656, "Há {fila} na fila e o caminhão ZNL0J98 chegou atrasado na doca 1 de carga.", "Avaliar abrir o Gate 4 e avisar o cliente do atraso.", 1],
+[656, 661, "Há {fila} na fila e o caminhão EPU4G42 na doca 3 de descarga passou da meta.", "Avaliar abrir o Gate 4 e consultar a equipe sobre a demora.", 1],
+[661, 664, "Fila alta, com {fila} esperando vaga nas docas.", "Avaliar abrir o Gate 4.", 2],
+[664, 684, "Há {fila} na fila e o caminhão SJZ8D60 chegou atrasado na doca 2 de carga.", "Avaliar abrir o Gate 4 e comunicar o atraso ao cliente.", 1],
+[684, 686, "Fila alta com {fila} e o SJZ8D60 passou da meta na doca 2 de carga.", "Avaliar abrir o Gate 4 e checar com a equipe a liberação da doca.", 1],
+[686, 689, "Há {fila} na fila com alta demanda.", "Avaliar abrir o Gate 4 para escoar o fluxo.", 1],
+[689, 701, "Há {fila} na fila e o caminhão KAH9H14 chegou atrasado na doca 3 de carga.", "Avaliar abrir o Gate 4 e alinhar a liberação com o motorista.", 1],
+[701, 705, "Há {fila} na fila aguardando liberação.", "Avaliar abrir o Gate 4 devido ao volume.", 1],
+[705, 709, "Com a fila alta, há {fila} na fila e o ADS3G84 chegou atrasado na doca 2 de carga.", "Avaliar abrir o Gate 4 e verificar o impacto do atraso na doca.", 1],
+[709, 712, "Fila do gate com {fila} enquanto CWV3E14 na doca 3 de descarga passou da meta.", "Avaliar abrir o Gate 4 e consultar a equipe sobre a liberação da vaga.", 1],
+[712, 713, "Fila alta, com {fila}. ADS3G84 chegou atrasado e está na doca 2 de carga.", "Avaliar abrir o Gate 4.", 2],
+[713, 720, "O veículo ADS3G84 na doca 2 de carga chegou atrasado ao porto.", "Avisar o cliente do atraso ou ajustar o término com a equipe.", 1],
+[720, 724, "Fila do gate normal e operações fluindo no período.", "Manter o ritmo e acompanhar o fluxo das docas.", 1],
+[724, 738, "O VDK4G55 na doca 2 de carga chegou atrasado ao porto.", "Combinar a saída com o motorista e monitorar a doca.", 1],
+[738, 739, "Docas de descarga estão todas ocupadas no momento.", "Acompanhar o ritmo de descarregamento das vagas.", 1],
+[739, 744, "Docas de carga todas ocupadas e GMY4H13 na doca 2 de carga chegou atrasado ao porto.", "Avisar o cliente do atraso e checar o andamento na doca.", 1],
+[744, 747, "Caminhão EEP9F87 passou da meta na doca 1 de carga e segura a fila.", "Ver com a equipe da doca o que falta para liberar a vaga.", 1],
+[747, 753, "O GMY4H13 na doca 2 de carga chegou atrasado ao porto.", "Alinhar o tempo de saída direto com o motorista.", 1],
+[753, 757, "Todas as docas de descarga encontram-se ocupadas.", "Monitorar a liberação do setor de descarga.", 1],
+[757, 767, "O veículo FGS8J41 chegou atrasado ao porto e ocupa a doca 2 de carga.", "Avisar o cliente sobre o atraso ou alinhar a saída com o motorista.", 1],
+[767, 771, "O veículo JLA9A17 passou da meta na doca 1 de descarga. Docas de descarga ocupadas.", "Verificar com o time da doca o que falta para liberar o espaço.", 1],
+[771, 774, "O balanço atual mostra que há {fila} na fila.", "Manter o acompanhamento dos atendimentos no pátio.", 1],
+[774, 790, "Na doca 1 de descarga, o veículo XBE2B62 está operando após chegar atrasado.", "Combinar a conclusão do serviço diretamente com o motorista.", 1],
+[790, 792, "Identifica-se que há {fila} na fila de espera.", "Acompanhar a rotina de atendimento e a chegada dos caminhões.", 1],
+[792, 797, "O veículo CHH2D55 passou da meta de tempo enquanto opera na doca 2 de carga.", "Consultar a equipe da doca para agilizar a liberação da vaga.", 1],
+[797, 800, "A fila do gate segue em nível normal neste momento.", "Manter o ritmo operacional e acompanhar o fluxo.", 1],
+[800, 810, "O caminhão JTH1G72 chegou atrasado e encontra-se na doca 1 de carga.", "Notificar o cliente a respeito do atraso registrado.", 1],
+[810, 814, "Todas as docas de descarga estão ocupadas neste momento.", "Acompanhar a liberação das docas de descarga com a equipe.", 1],
+[814, 826, "Na doca 1 de carga, o veículo KBH5J76 atende após ter chegado atrasado.", "Alinhar o término do atendimento com o condutor do veículo.", 1],
+[826, 830, "Há {fila} na fila no momento.", "Seguir monitorando a entrada de veículos no porto.", 1],
+[830, 832, "O veículo MXE0F54 chegou atrasado ao porto e está na doca 1 de carga.", "Informar o cliente quanto ao atraso do caminhão na doca.", 1],
+[832, 837, "O caminhão XGB0H82 passou da meta operacional na doca 3 de descarga.", "Checar com os operadores o que impede a finalização do processo.", 1],
+[837, 843, "Caminhão MXE0F54 chegou atrasado ao porto e está na doca 1 de carga.", "Alinhar o término da operação com o condutor do veículo.", 1],
+[843, 845, "Há {fila} aguardando na fila.", "Acompanhar a fila e manter a operação ativa.", 1],
+[845, 861, "O caminhão TGG7B66 chegou atrasado e está na doca 1 de carga.", "Avisar o cliente sobre o atraso da operação.", 1],
+[861, 865, "Todas as docas de descarga estão ocupadas no momento.", "Acompanhar a liberação das posições de descarga.", 1],
+[865, 869, "O FYX9D79 chegou atrasado e ocupa a doca 1 de carga.", "Combinar o novo horário de saída com o motorista.", 1],
+[869, 873, "O YNJ6A63 na doca 2 de carga passou da meta e as docas de descarga estão ocupadas.", "Ver com a equipe da doca o motivo do término não ter ocorrido.", 1],
+[873, 874, "O caminhão FYX9D79 chegou atrasado e encontra-se na doca 1 de carga.", "Informar o cliente sobre o atraso no processo de carga.", 1],
+[874, 878, "Há {fila} na fila de espera.", "Observar o movimento e manter a rotina.", 1],
+[878, 889, "Docas de descarga todas ocupadas e GZB6C32 na doca 2 de carga chegou atrasado.", "Combinar a saída com o motorista ou avisar o cliente do atraso.", 1],
+[889, 893, "Há {fila} na fila e fluxo estável no momento.", "Manter o ritmo e acompanhar a evolução.", 1],
+[893, 899, "O veículo VWH1H14 chegou atrasado e se encontra na doca 3 de descarga.", "Checar o agendamento junto ao motorista.", 1],
+[899, 902, "Na doca 2 de descarga, o caminhão LNL3F53 passou da meta de tempo.", "Consultar a equipe da doca para agilizar a liberação do local.", 1],
+[902, 908, "Caminhão VWH1H14 chegou atrasado e opera na doca 3 de descarga.", "Informar o cliente sobre a alteração no horário.", 1],
+[908, 911, "A movimentação no gate apresenta fluxo normal.", "Acompanhar a entrada dos veículos no porto.", 1],
+[911, 927, "O caminhão ZVX8A19 chegou atrasado e está na doca 2 de carga.", "Alinhar o procedimento de saída com o condutor.", 1],
+[927, 929, "Há {fila} na fila e as docas de descarga estão todas ocupadas.", "Verificar com a equipe o andamento da operação.", 1],
+[929, 933, "O KZX4J38 passou da meta na doca 3 de carga e as docas de carga estão ocupadas.", "Ver com a equipe local o que falta para desocupar a vaga.", 1],
+[933, 937, "Há {fila} na fila do porto.", "Manter o acompanhamento do fluxo do gate.", 1],
+[937, 946, "Há {fila} na fila e o caminhão LWR9G51 chegou atrasado na doca 1 de carga.", "Avaliar abrir o Gate 4 e contatar o motorista.", 1],
+[946, 950, "Há {fila} na fila e todas as docas de descarga estão ocupadas.", "Avaliar abrir o Gate 4 e acompanhar o ritmo da operação.", 1],
+[950, 954, "Há {fila} na fila e o XDN0F84 chegou atrasado na doca 1 de carga.", "Avaliar abrir o Gate 4 e avisar o cliente sobre o atraso.", 1],
+[954, 958, "Há {fila} na fila, docas de descarga ocupadas e BSL5H69 passou da meta na doca 3 de descarga.", "Avaliar abrir o Gate 4 e checar com a doca o que falta para liberar vaga.", 1],
+[958, 965, "Com {fila} na fila, o XDN0F84 chegou atrasado e está na doca 1 de carga.", "Considerar a abertura do Gate 4 e tratar o atraso com o motorista.", 1],
+[965, 969, "A fila está alta com {fila} na fila.", "Avaliar abrir o Gate 4 para aliviar o fluxo.", 1],
+[969, 983, "Há {fila} na fila e o YHN0D23 chegou atrasado na doca 1 de carga.", "Avaliar abrir o Gate 4 e notificar o cliente sobre o atraso.", 1],
+[983, 986, "Registrado alto volume com {fila} na fila do gate.", "Avaliar abrir o Gate 4 para reduzir a fila.", 1],
+[986, 990, "O caminhão ARV5F77 na doca 1 de carga chegou atrasado e há {fila} na fila.", "Avaliar abrir o Gate 4 e avisar o cliente do atraso.", 1],
+[990, 993, "O caminhão UAL3G15 na doca 3 de descarga passou da meta e há {fila} na fila.", "Avaliar abrir o Gate 4 e ver com a equipe da doca o que falta.", 1],
+[993, 999, "O caminhão ARV5F77 na doca 1 de carga chegou atrasado e há {fila} na fila.", "Avaliar abrir o Gate 4 e combinar a saída com o motorista.", 1],
+[999, 1001, "Há {fila} na fila acumulada no momento.", "Avaliar abrir o Gate 4 para reduzir a retenção.", 1],
+[1001, 1013, "Com {fila} na fila, o HER9F49 está na doca 1 de carga após chegar atrasado.", "Avaliar abrir o Gate 4 e alinhar o tempo com o motorista.", 1],
+[1013, 1016, "Há {fila} na fila e docas de descarga todas ocupadas.", "Avaliar abrir o Gate 4 devido ao volume.", 1],
+[1016, 1017, "Com {fila} na fila e docas ocupadas, HEG5F36 chegou atrasado na doca 1 de carga.", "Avaliar abrir o Gate 4 e contatar a equipe para liberar a vaga.", 1],
+[1017, 1025, "O caminhão HEG5F36 chegou atrasado e opera na doca 1 de carga.", "Informar o cliente a respeito do atraso registrado.", 1],
+[1025, 1029, "O caminhão MTW7G87 na doca 3 de descarga passou da meta de tempo.", "Consultar a equipe para acelerar a liberação da vaga.", 1],
+[1029, 1033, "Todas as docas de carga estão ocupadas no período.", "Acompanhar os carregamentos até que surja uma vaga.", 1],
+[1033, 1049, "O caminhão JJZ4F10 na doca 3 de descarga chegou atrasado ao porto.", "Alinhar o cronograma de saída com o motorista.", 1],
+[1049, 1053, "Docas de carga estão todas ocupadas e o XTX4B62 passou da meta na doca 3 de carga.", "Verificar com o time do local o que falta para finalizar a operação.", 1],
+[1053, 1057, "Há {fila} na fila atualmente.", "Manter a supervisão do pátio e acompanhar.", 1],
+[1057, 1069, "O JFH3H33 chegou atrasado ao porto e no momento está na doca 3 de carga.", "Combinar a liberação com o motorista para evitar impactos.", 1],
+[1069, 1072, "Há {fila} na fila de entrada.", "Seguir acompanhando o ritmo das operações.", 1],
+[1072, 1086, "O XME5D19 chegou atrasado ao porto e está na doca 3 de carga.", "Combinar a saída com o motorista ou notificar o cliente.", 1],
+[1086, 1089, "O PDU7J70 ultrapassou a meta de tempo estabelecida na doca 1 de descarga.", "Consultar a equipe da doca sobre a liberação da vaga.", 1],
+[1089, 1093, "Há {fila} na fila do gate.", "Manter o monitoramento constante do acesso.", 1],
+[1093, 1108, "O VLS9D54 está na doca 1 de descarga após ter chegado atrasado.", "Avisar o cliente sobre o atraso acumulado no processo.", 1],
+[1108, 1113, "O SNC7E18 excedeu a meta de tempo estipulada na doca 3 de carga.", "Checar junto ao setor responsável o término do serviço.", 1],
+[1113, 1115, "Todas as docas de descarga estão ocupadas e há {fila} na fila.", "Avaliar a abertura do Gate 4.", 1],
+[1115, 1127, "Há {fila} na fila e VAY1H84 chegou atrasado na doca 3 de carga.", "Avaliar abrir o Gate 4 e avisar o cliente referente ao atraso.", 1],
+[1127, 1131, "Fila acentuada com {fila} na fila.", "Verificar a possibilidade de abrir o Gate 4.", 1],
+[1131, 1142, "Com {fila} na fila, NAS4G57 chegou atrasado e ocupa a doca 2 de descarga.", "Avaliar abrir o Gate 4 e combinar o fluxo com o motorista.", 1],
+[1142, 1146, "Fila alta, com {fila}. ZUT8A73 passou da meta na doca 1 de carga.", "Avaliar abrir o Gate 4 e verificar a doca 1 de carga.", 2],
+[1146, 1148, "Fila do gate acumulada com {fila} na fila.", "Avaliar abrir o Gate 4.", 1],
+[1148, 1161, "Há {fila} na fila e o caminhão SZZ4C28 chegou atrasado ao porto na doca 2 de descarga.", "Avaliar abrir o Gate 4 e combinar a saída com o motorista ou avisar o cliente do atraso.", 1],
+[1161, 1163, "Há {fila} na fila e todas as docas de carga estão ocupadas no momento.", "Avaliar abrir o Gate 4 e verificar o andamento nas docas.", 1],
+[1163, 1174, "Há {fila} na fila enquanto o caminhão UYM9B85 chegou atrasado na doca 2 de descarga.", "Avaliar abrir o Gate 4 e avisar o cliente do atraso.", 1],
+[1174, 1177, "Há {fila} na fila e o caminhão XZK1F73 passou da meta na doca 3 de descarga.", "Avaliar abrir o Gate 4 e ver com a equipe o que falta para liberar a vaga.", 1],
+[1177, 1186, "Fila alta, com {fila}. HHL6G71 chegou atrasado e está na doca 2 de descarga.", "Avaliar abrir o Gate 4.", 2],
+[1186, 1197, "O veículo HHL6G71 chegou atrasado e está na doca 2 de descarga.", "Avisar o cliente sobre o atraso do veículo.", 1],
+[1197, 1201, "As docas de carga estão todas ocupadas no momento.", "Acompanhar a liberação das docas de carga.", 1],
+[1201, 1202, "As docas de carga estão todas ocupadas e o JYL7A94 chegou atrasado na doca 2 de descarga.", "Combinar a saída com o motorista do veículo atrasado.", 1],
+[1202, 1206, "O veículo FUJ4G68 passou da meta de tempo na doca 1 de carga.", "Checar com a equipe da doca o que falta para liberar a vaga.", 1],
+[1206, 1212, "O veículo JYL7A94 chegou atrasado e ocupa a doca 2 de descarga.", "Informar o cliente a respeito do atraso.", 1],
+[1212, 1213, "O gate opera com tamanho de fila normal.", "Manter o acompanhamento da fila e dos acessos.", 1],
+[1213, 1216, "Docas de carga todas ocupadas e MCM8H70 chegou atrasado na doca 2 de carga.", "Alinhar o término da operação com o motorista.", 1],
+[1216, 1231, "O veículo SZU9C89 chegou atrasado ao porto e está na doca 2 de descarga.", "Notificar o cliente sobre a ocorrência do atraso.", 1],
+[1231, 1238, "O veículo VVZ5C72 chegou atrasado e opera na doca 2 de carga.", "Organizar a saída diretamente com o motorista.", 1],
+[1238, 1241, "Docas de carga todas ocupadas e WBC7D39 chegou atrasado na doca 1 de carga.", "Avaliar o impacto do atraso com o cliente.", 1],
+[1241, 1244, "O veículo MPN3H65 passou da meta na doca 3 de carga.", "Consultar a equipe da doca para agilizar a liberação.", 1],
+[1244, 1249, "O veículo WBC7D39 chegou atrasado e encontra-se na doca 1 de carga.", "Tratar a saída com o motorista do veículo.", 1],
+[1249, 1262, "Fluxo regular no gate e docas com vagas disponíveis.", "Manter a rotina atual e monitorar o fluxo.", 1],
+[1262, 1280, "O veículo XLN1F21 chegou atrasado e está na doca 1 de descarga.", "Comunicar o atraso do veículo ao cliente.", 1],
+[1280, 1281, "Há vagas nas docas de carga e descarga com fila do gate normal.", "Acompanhar a rotina das docas e preservar a fluidez do acesso.", 1],
+[1281, 1294, "O caminhão ZHL1E90 chegou atrasado e está na doca 2 de carga.", "Avisar o cliente sobre o atraso ou reorganizar a agenda.", 1],
+[1294, 1301, "O movimento no gate e nas docas permanece estável neste instante.", "Seguir monitorando as atividades operacionais sem alterações.", 1],
+[1301, 1331, "O veículo SUP7B51 chegou atrasado e ocupa a doca 2 de descarga.", "Combinar a saída diretamente com o motorista do veículo.", 1],
+[1331, 1336, "O caminhão SUP7B51 passou da meta de tempo na doca 2 de descarga.", "Ver com a equipe da doca o que falta para liberar a vaga.", 1],
+[1336, 1337, "Fila normal no gate e vagas disponíveis nas docas do porto.", "Continuar a supervisão diária dos fluxos no terminal.", 1],
+[1337, 1354, "Na doca 3 de descarga, o caminhão SZV6B44 chegou atrasado ao porto.", "Informar os responsáveis pelo carregamento sobre esse atraso.", 1],
+[1354, 1365, "O caminhão ABS3J79 chegou atrasado e está na doca 1 de carga.", "Alinhar o horário de saída junto ao condutor do veículo.", 1],
+[1365, 1372, "As docas permanecem com vagas e a fila do gate está estável.", "Seguir com a programação estabelecida e observar os acessos.", 1],
+[1372, 1386, "O veículo YUS5J44 chegou atrasado e está na doca 1 de descarga.", "Notificar o cliente a respeito da alteração do horário.", 1],
+[1386, 1440, "O fluxo geral no porto encontra-se equilibrado no momento.", "Acompanhar a fila e a movimentação contínua das docas.", 1]
+];
+</script>
+<script>
+// Desenho da tela: o mesmo código do notebook
+window.pcHM = (m) => { const v = Math.max(0, Math.round(+m || 0)); return Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0'); };
+window.pcFicha = () => {};
+window.pcTruck = (ctx, col, x0, y0, tipo, waiting, loaded) => {
+  ctx.save(); ctx.translate(x0, y0 + (waiting ? 0 : Math.sin(Date.now() / 120 + x0) * 0.9)); ctx.scale(1.9, 1.9); const x = 0, y = 0;
+  ctx.fillStyle = col.mute; ctx.fillRect(x - 13, y + 3, 19, 2);
+  if (loaded) { ctx.fillStyle = tipo === 'entrega_exportacao' ? '#7A8CA3' : col.c1; ctx.fillRect(x - 13, y - 4, 17, 7); ctx.strokeStyle = col.bg; ctx.lineWidth = 0.6; for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(x - 13 + i * 4.25, y - 4); ctx.lineTo(x - 13 + i * 4.25, y + 3); ctx.stroke(); } }
+  ctx.fillStyle = waiting ? col.warn : col.cab; ctx.fillRect(x + 5, y - 3, 6, 6);
+  ctx.fillStyle = col.bg; ctx.fillRect(x + 8.5, y - 2, 2, 2.5);
+  ctx.fillStyle = col.fg; ctx.fillRect(x - 10, y + 4, 2.5, 2.5); ctx.fillRect(x - 1, y + 4, 2.5, 2.5); ctx.fillRect(x + 7, y + 4, 2.5, 2.5);
+  ctx.restore();
+};
+window.pcEtq = (ctx, col, etq, t, desc) => {
+  const hm = (m) => { const v = ((Math.round(m) % 1440) + 1440) % 1440; return Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0'); };
+  const pisca = Math.floor(Date.now() / 450) % 2 === 0;
+  etq.forEach(([r, x, y]) => {
+    const meta = desc(r) ? 30 : 20, dur = t - r.oi, sla = dur > meta, forte = dur > meta + 30;
+    const cor = sla || r.atr, ls = cor ? [r.placa, 'agend. ' + hm(r.hag), 'fim prev. ' + hm(r.oi + meta)] : [r.placa];
+    if (!cor) { ctx.font = '600 9px ' + col.font; ctx.fillStyle = col.fg; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText(r.placa, x, y - 14); ctx.textAlign = 'left'; return; }
+    ctx.font = `700 10px ${col.font}`;
+    const w = Math.max(...ls.map((s) => ctx.measureText(s).width)) + 8, h = ls.length * 10.5 + 6, bx = x - w / 2, by = y - 12 - h;
+    let fundo = col.bg, borda = col.fg, txt = col.fg;
+    if (r.atr) { fundo = '#f59e0b'; borda = '#b45309'; txt = '#111111'; }
+    if (sla) { borda = '#dc2626'; if (!forte || pisca) { fundo = '#dc2626'; txt = '#ffffff'; } }
+    ctx.fillStyle = fundo; ctx.strokeStyle = borda; ctx.lineWidth = 1.5;
+    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(bx, by, w, h, 4); else ctx.rect(bx, by, w, h); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = txt; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'center';
+    ls.forEach((s, i) => ctx.fillText(s, x, by + 10 + i * 10.5));
+    ctx.textAlign = 'left';
+  });
+};
+window.pcPaint = (made, dt) => {
+const {cv, W, dpr, col} = made, ctx = cv.getContext('2d'), t = pcSim.t, all = (made.all && made.all.base) || [], z = window.pcZoom || 1;
+const T = (s, x, y, a, c, f) => { if (f) ctx.font = f + ' ' + col.font; ctx.textAlign = a || 'left'; ctx.fillStyle = c || col.mute; ctx.fillText(s, x, y); };
+const R = (c, x, y, w, h) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }, desc = (r) => r.tipo === 'entrega_exportacao';
+ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, made.H); ctx.textBaseline = 'alphabetic';
+const E = {q: [], g: [], to: [], w: [], o: [], out: []}; made.hits = [];
+all.forEach((r) => { if (t >= r.c && t < r.go) E[r.st = t < r.gs ? 'q' : t < r.gi ? 'g' : t < r.ya ? 'to' : t < r.oi ? 'w' : t < r.of ? 'o' : 'out'].push(r); });
+const N = (s, d) => E[s].filter((r) => desc(r) === d).length, av = (a) => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+const op = all.filter((r) => r.of >= 0 && r.of <= t && r.of > r.oi), tm = (d) => { const v = av(op.filter((r) => desc(r) === d).map((r) => r.of - r.oi)); return v == null ? v : Math.round(v); };
+const ca = tm(false), de = tm(true), us = all.filter((r) => r.go <= t && r.of > r.oi).sort((a, b) => b.go - a.go).slice(0, 25), ef = us.length ? Math.round(100 * us.filter((r) => r.of - r.oi <= (desc(r) ? 30 : 20)).length / us.length) : null;
+const np = Object.values(E).reduce((s, a) => s + a.length, 0), cy = us.length ? us[0].cy : null;
+const cw = (W - 56) / 5, hm = (v) => v == null ? '-' : pcHM(v);
+[['No porto agora', np + ' caminhões'], ['Truck Cycle', hm(cy), 'meta 1:20', Math.round(cy) > 80], ['Tempo médio da carga hoje', hm(ca), 'meta 0:20', ca > 20], ['Tempo médio da descarga hoje', hm(de), 'meta 0:30', de > 30], ['% Eficácia', ef == null ? '-' : ef + '%', 'meta 98%', ef != null && ef < 98]].forEach(([a, b, m, red], i) => {
+const x = 4 + i * (cw + 12), c = x + cw / 2; ctx.globalAlpha = 0.08; R(col.fg, x, 2, cw, 52); ctx.globalAlpha = 1; ctx.strokeStyle = col.line; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, 2.5, cw - 1, 51);
+T(a, c, 19, 'center', col.mute, '12px'); ctx.font = '12px ' + col.font; const mw = m ? ctx.measureText(m).width + 8 : 0; ctx.font = '600 22px ' + col.font; const vw = ctx.measureText(b).width, x0 = c - (vw + mw) / 2;
+T(b, x0, 45, 'left', red ? '#D13438' : col.fg); if (m) T(m, x0 + vw + 8, 45, 'left', col.mute, '12px'); });
+const bw = (W - 56) / 7; [['Fila do gate', E.q.length], ['No gate', E.g.length], ['Aguardando carga', N('to', false) + N('w', false)], ['Carregando', N('o', false)], ['Aguardando descarga', N('to', true) + N('w', true)], ['Descarregando', N('o', true)], ['Saindo', E.out.length]].forEach(([a, b], i) => {
+const c = 4 + i * (bw + 8) + bw / 2; R('#EEF3F8', c - bw / 2, 66, bw, 36); T(b, c, 82, 'center', col.fg, '600 15px'); T(a, c, 96, 'center', col.mute, '11px'); });
+const ph = new Array(24).fill(0); all.forEach((r) => { if (r.c >= 0) ph[Math.floor(r.c / 60) % 24]++; });
+const mx = Math.max(1, ...ph.slice(7, 20)), gw = Math.min(W * 0.46, 540) / 13, gx = 4; T('Caminhões chegando por hora (laranja = horário de pico)', gx, 122, 'left', col.mute, '12px');
+for (let h = 7; h < 20; h++) { const v = 30 * ph[h] / mx, x = gx + (h - 7) * gw; R(ph[h] >= 0.85 * mx ? col.warn : col.line, x + 1, 162 - v, gw - 3, v); if (h === Math.floor(t / 60)) { ctx.strokeStyle = col.fg; ctx.lineWidth = 1.5; ctx.strokeRect(x, 129, gw - 1, 34); } T(h + 'h', x + gw / 2, 174, 'center', col.mute, '10px'); }
+{ const a = AVISOS.find((v) => t >= v[0] && t < v[1]), x = gx + gw * 13 + 22, w = W - 4 - x, ds = (n) => n === 0 ? 'nenhum caminhão' : n + (n === 1 ? ' caminhão' : ' caminhões');
+R('#EEF3F8', x, 111, w, 66); R('#2563eb', x, 111, 4, 66); if (a) { const V = {fila: E.q.length, espera_carga: N('to', false) + N('w', false), espera_descarga: N('to', true) + N('w', true)};
+const L = [a[2], a[3]].map((s) => s.replace(/\{(\w+)\}/g, (_, k) => ds(V[k]))); T(['Exemplo de aviso, ainda sem o Gemini', 'Aviso do Gemini', 'Aviso automático'][a[4]], x + 14, 127, 'left', '#2563eb', '600 11px'); if (a[4] === 1) T('escrito com os dados do dia', x + w - 10, 127, 'right', col.mute, '11px');
+L.forEach((s, i) => { let f = 15; do { ctx.font = (i ? '' : '600 ') + f + 'px ' + col.font; f -= 0.5; } while (ctx.measureText(s).width > w - 24 && f > 9); T(s, x + 14, 147 + i * 20, 'left', col.fg); }); made.ia = L; } }
+const aw = W - 128, B = [], G = [36, 36, 48]; [0.43, 0.195, 0.195, 0.18].reduce((x, f, i) => { B.push([x, aw * f]); return x + aw * f + (G[i] || 0); }, 4);
+['1. Gate in', '2. Carregamento', '3. Descarregamento', '4. Gate out'].forEach((s, i) => { const [x, w] = B[i]; R('#EEF3F8', x, 208, w, 266); ctx.strokeStyle = col.line; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, 208.5, w - 1, 265); T(s, x, 200, 'left', col.fg, '600 13px');
+if (i < 3) { const a = x + w + 8, b = a + G[i] - 16; ctx.strokeStyle = '#8A97A6'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a, 339); ctx.lineTo(b, 339); ctx.moveTo(b - 6, 334); ctx.lineTo(b, 339); ctx.lineTo(b - 6, 344); ctx.stroke(); } });
+const Y = (i) => 262 + i * 77, xb = B[0][0] + B[0][1] - 46, nq = Math.max(4, ...[0, 1, 2].map((l) => E.q.filter((r) => Math.min(2, r.booth) === l).length)), sp = Math.min(88, (xb - B[0][0] - 42) / nq), D = new Map(); R('#DDE6EF', xb - 30, 209, 66, 250);
+for (let l = 0; l < 3; l++) { const q = E.q.filter((r) => Math.min(2, r.booth) === l).sort((a, b) => a.gs - b.gs), u = all.filter((r) => Math.min(2, r.booth) === l && r.gi <= t && r.gi > t - 60), m = av(u.map((r) => r.gi - r.gs));
+T('Gate ' + (l + 1) + ': ' + q.length + ' na fila' + (m ? ', ' + pcHM(m) + ' por caminhão' : ''), B[0][0] + 12, Y(l) - 24, 'left', col.mute, '12px'); R(col.fg, xb + 26, Y(l) - 11, 2, 20);
+q.forEach((r, i) => D.set('i' + r.id, [r, xb - (i + 1) * sp, Y(l), true, 0])); E.g.filter((r) => Math.min(2, r.booth) === l).forEach((r) => D.set('i' + r.id, [r, xb, Y(l), false, 0])); }
+const mf = Math.floor(t); if (!made.fa || made.fa.m !== mf) { let v = false; for (let k = 0; k < 240; k++) { const n = all.filter((r) => mf - k >= r.c && mf - k < r.gs).length; if (n >= 14) { v = true; break; } if (n < 12) break; } made.fa = {m: mf, v}; }
+if (!made.fa.v) T('Gate 4: reserva', B[0][0] + 12, 466, 'left', col.mute, '12px');
+else { const s = 'Fila alta: avaliar abrir o Gate 4'; ctx.save(); ctx.globalAlpha = 0.78 + 0.22 * Math.cos(performance.now() / 318); ctx.font = '700 12px ' + col.font; const w = ctx.measureText(s).width + 16; ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.roundRect(B[0][0] + 10, 453, w, 18, 3); ctx.fill(); T(s, B[0][0] + 18, 466, 'left', '#3b2300', '700 12px'); ctx.restore(); }
+[false, true].forEach((d, j) => { const [x, w] = B[j + 1], c = x + w / 2 + 2, o = E.o.filter((r) => desc(r) === d), v = o.filter((r) => r.dk != null && t >= r.d0), n = N('w', d) + N('to', d), a = 0; v.forEach((r) => D.set('d' + r.id, [r, c, Y(r.dk), false, j + 1]));
+[0, 1, 2].forEach((i) => T('Doca ' + (i + 1), x + 12, Y(i) + 4, 'left', col.mute, '12px')); T([n ? '+' + n + ' na fila' : ''].filter((s) => s).join(' · '), c, 449, 'center', col.mute, '12px'); if (false) T((o.length - v.length) + ' em outras docas', c, 465, 'center'); });
+const S = made.sl = pcSim.jump || !made.sl ? [[], []] : made.sl, f = E.out.sort((a, b) => a.go - b.go), fg = (id) => f.find((r) => r.id === id); S.forEach((l, i) => { S[i] = l.filter(fg); });
+[0, 1].forEach((n) => [0, 1].forEach((i) => { if (S[i].length > n) return; const c = f.filter((r) => !S.some((l) => l.includes(r.id))), r = (n && c.find((q) => q.go >= fg(S[i][0]).go)) || c[0]; if (r) S[i].push(r.id); }));
+S.forEach((l, i) => l.forEach((id, n) => D.set('o' + id, [fg(id), B[3][0] + B[3][1] * (n ? 0.29 : 0.71) + 2, Y(i + 0.5), false, 3])));
+const P = made.pq = pcSim.jump || !made.pq ? new Map() : made.pq, k = pcSim.jump ? 1 : 1 - Math.exp(-dt * 4), etq = [];
+D.forEach(([r, x, y, w, i], key) => { let p = P.get(key); if (!p) P.set(key, p = {x: pcSim.jump ? x : B[i][0] - 14, y, a: pcSim.jump ? 1 : 0}); const g = (t - r.oi) / (r.of - r.oi); Object.assign(p, {r, i, tx: x, ty: y, w, l: i === 3 ? r.tipo === 'retirada_importacao' : i === 0 ? desc(r) : desc(r) ? g < 0.5 : r.tipo === 'retirada_importacao' && g > 0.5}); });
+P.forEach((p, key) => { const on = D.has(key), e = B[p.i][0] + B[p.i][1] + 18; if (!on) p.tx = e; p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; p.a += ((on ? 1 : 0) - p.a) * (on ? k : k * 0.8); if (!on && p.a < 0.04) { P.delete(key); return; }
+ctx.save(); ctx.globalAlpha = Math.min(1, p.a); ctx.translate(-0.2 * p.x, -0.2 * p.y); ctx.scale(1.2, 1.2); pcTruck(ctx, col, p.x, p.y, p.r.tipo, on && p.w, p.l); ctx.restore(); if (!on) return;
+if (p.r.st === 'o' && p.a > 0.6) etq.push([p.r, p.x, p.y - 1]); made.hits.push({x: p.x * z, y: p.y * z, id: p.r.id, cen: 'base'}); if (made.sel && made.sel.id === p.r.id) { ctx.strokeStyle = col.fg; ctx.lineWidth = 2; ctx.strokeRect(p.x - 28, p.y - 13, 52, 26); } });
+const lj = (e) => e[0].atr && t - e[0].oi <= (desc(e[0]) ? 30 : 20); pcEtq(ctx, col, etq.filter((e) => !lj(e)), t, desc); ctx.save(); ctx.globalAlpha = 0.78 + 0.22 * Math.cos(performance.now() / 318); pcEtq(ctx, col, etq.filter(lj), t, desc); ctx.restore(); pcSim.jump = false; pcFicha(made, false); };
+</script>
+<script>
+{
+  const $ = (i) => document.getElementById(i), tela = $('tela'), cv = $('cv');
+  const TIPO = ['vazio', 'entrega_exportacao', 'retirada_importacao'], m = (s) => s / 60 + 1 / 60000;
+  const base = CAMINHOES.map(([placa, tipo, booth, dk, hag, atr, cy, c, gs, gi, ya, oi, of, go], i) =>
+    ({ id: i, placa, tipo: TIPO[tipo], booth, dk, d0: 0, hag, atr: !!atr, cy, c: m(c), gs: m(gs), gi: m(gi), ya: m(ya), oi: m(oi), of: m(of), go: m(go) }));
+  const col = { fg: '#242424', mute: '#616E7C', line: '#CFD6DE', bg: '#ffffff', cab: '#2563eb', warn: '#d97706', c1: '#0d9488', c2: '#7A8CA3', font: '"Segoe UI", system-ui, -apple-system, Roboto, sans-serif' };
+  const made = { cv, col, all: { base }, hits: [], W: 1157, H: 480, dpr: 1 };
+  const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const agora = () => { const [h, mi, s] = fmt.format(new Date()).split(':').map(Number); return h * 60 + mi + s / 60; };
+  window.pcSim = { t: agora(), jump: true };
+  let vel = 1, grande = false;
+  const ajusta = () => {
+    const estreita = innerWidth < 900, larg = tela.clientWidth, alt = innerHeight - $('barra').offsetHeight - 30;
+    let W = 1157, s = larg / W;
+    if (estreita) { if (grande) s = Math.max(s, 0.9); } else if (alt / made.H < s) { s = Math.max(alt / made.H, 0.7); W = larg / s; }
+    made.W = W; made.dpr = s * Math.max(1, devicePixelRatio || 1);
+    cv.width = Math.round(W * made.dpr); cv.height = Math.round(made.H * made.dpr);
+    cv.style.width = W * s + 'px'; cv.style.height = made.H * s + 'px'; pcSim.jump = true;
+  };
+  let antes = 0, texto = '';
+  const passo = (q) => {
+    const dt = Math.min(0.25, antes ? (q - antes) / 1000 : 0), real = antes ? (q - antes) / 1000 : 0; antes = q;
+    if (vel === 1) { const a = agora(); if (Math.abs(a - pcSim.t) > 1) pcSim.jump = true; pcSim.t = a; }
+    else { pcSim.t += Math.min(real, 2) * vel / 60; if (pcSim.t >= 1440) { pcSim.t -= 1440; pcSim.jump = true; } }
+    if (real > 2) pcSim.jump = true;
+    pcPaint(made, dt);
+    const av = AVISOS.find((v) => pcSim.t >= v[0] && pcSim.t < v[1]), novo = made.ia ? made.ia.join('|') + (av ? av[4] : '') : '';
+    if (novo !== texto) { texto = novo; $('av0').textContent = av && av[4] === 2 ? 'Aviso automático' : 'Aviso do Gemini'; $('av1').textContent = made.ia[0]; $('av2').textContent = made.ia[1]; }
+    requestAnimationFrame(passo);
+  };
+  document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
+    vel = +b.dataset.v; if (vel === 1) { pcSim.t = agora(); pcSim.jump = true; }
+    document.querySelectorAll('[data-v]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+  }));
+  $('ampliar').addEventListener('click', () => { grande = !grande; $('ampliar').setAttribute('aria-pressed', grande); $('ampliar').textContent = grande ? 'Ver a tela inteira' : 'Ampliar a tela'; ajusta(); });
+  new ResizeObserver(ajusta).observe(tela); addEventListener('resize', ajusta); ajusta();
+  requestAnimationFrame(passo);
+}
+</script>
+</body>
+</html>
